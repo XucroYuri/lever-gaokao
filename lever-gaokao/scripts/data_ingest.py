@@ -284,11 +284,11 @@ def query(args: argparse.Namespace) -> None:
     con = duckdb.connect(str(Path(args.db)), read_only=True)
 
     if args.table == "school":
-        cols = "university_name, category, batch, min_rank, is_985, is_211"
+        cols = "university_name, category, batch, min_rank, is_985, is_211, source_id"
         source = "admission_school"
     else:
         cols = ("m.university_name, m.major_name, m.major_group, m.subject_req, "
-                "m.min_rank, e.tuition")
+                "m.min_rank, e.tuition, m.source_id")
         source = ("admission_major m LEFT JOIN enrollment_plan e "
                   "ON m.university_name = e.university_name "
                   "AND m.major_name = e.major_name "
@@ -303,6 +303,23 @@ def query(args: argparse.Namespace) -> None:
         where += (" AND" if where else " WHERE") + " (e.tuition IS NULL OR e.tuition <= ?)"
         params.append(args.max_tuition)
 
+    # 等效位次换算（考生数比例法）
+    if args.convert_from and args.convert_from != args.year and args.min_rank:
+        src_total = con.execute(
+            "SELECT MAX(cumulative_count) FROM score_range WHERE province=? AND year=? AND category='综合'",
+            [args.province, args.convert_from],
+        ).fetchone()[0]
+        tgt_total = con.execute(
+            "SELECT MAX(cumulative_count) FROM score_range WHERE province=? AND year=? AND category='综合'",
+            [args.province, args.year],
+        ).fetchone()[0]
+        if src_total and tgt_total:
+            old_rank = args.min_rank
+            args.min_rank = int(args.min_rank * tgt_total / src_total)
+            if args.max_rank:
+                args.max_rank = int(args.max_rank * tgt_total / src_total)
+            print(f"[等效位次] {args.convert_from}年位次 {old_rank} → {args.year}年等效位次 {args.min_rank}（考生数比 {tgt_total}/{src_total}）")
+
     sql = (
         f"SELECT {cols} FROM {source}{where} "
         f"ORDER BY {prefix}min_rank ASC NULLS LAST LIMIT ?"
@@ -310,6 +327,14 @@ def query(args: argparse.Namespace) -> None:
     params.append(args.limit)
 
     rows = con.execute(sql, params).fetchall()
+
+    # 可信度标注：查 source_ledger verified 状态
+    verified_map: dict[str, bool] = {}
+    try:
+        for sid, v in con.execute("SELECT source_id, verified FROM source_ledger").fetchall():
+            verified_map[sid] = bool(v)
+    except Exception:
+        pass
     con.close()
 
     # JSON 输出（供 dsh 等程序化调用方使用）
@@ -318,13 +343,15 @@ def query(args: argparse.Namespace) -> None:
         if args.table == "school":
             payload = [
                 {"school": r[0], "category": r[1], "batch": r[2],
-                 "min_rank": r[3], "is_985": bool(r[4]), "is_211": bool(r[5])}
+                 "min_rank": r[3], "is_985": bool(r[4]), "is_211": bool(r[5]),
+                 "credibility": "verified" if verified_map.get(r[6]) else "unverified"}
                 for r in rows
             ]
         else:
             payload = [
                 {"school": r[0], "major": r[1], "major_group": r[2],
-                 "subject_req": r[3], "min_rank": r[4], "tuition": r[5]}
+                 "subject_req": r[3], "min_rank": r[4], "tuition": r[5],
+                 "credibility": "verified" if verified_map.get(r[6]) else "unverified"}
                 for r in rows
             ]
         print(_json.dumps({"table": args.table, "count": len(payload), "rows": payload},
@@ -397,6 +424,8 @@ def main() -> None:
     p_query.add_argument("--max-tuition", default=None, type=int, help="学费上限（元/年）")
     p_query.add_argument("--level", choices=["985", "211"], default=None)
     p_query.add_argument("--limit", default=30, type=int)
+    p_query.add_argument("--convert-from", default=None, type=int,
+                         help="等效位次换算：源年份（如 2024），换算到 --year 的等效位次")
     p_query.add_argument("--json", action="store_true", help="输出 JSON（供程序化调用）")
     p_query.set_defaults(func=query)
 

@@ -41,7 +41,13 @@ export function registerIntakeTool(ctx: Context): void {
       const state: IntakeState = { collected }
       const result = nextIntakeQuestions(state)
       exec.signal.throwIfAborted()
-      return JSON.stringify(result, null, 2)
+      const output = JSON.parse(JSON.stringify(result))
+      if (result.done) {
+        output.orchestration_hint =
+          '问诊完成。请调用 gaokao_orchestrate 工具（传入 collected）生成冲稳保三档查询计划，' +
+          '然后按计划执行 gaokao_query + gaokao_offpeak + gaokao_cost_estimate 完成分析。'
+      }
+      return JSON.stringify(output, null, 2)
     },
   }))
 }
