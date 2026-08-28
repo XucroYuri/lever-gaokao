@@ -1,3 +1,5 @@
+
+
 # Lever-GaoKao - 高考志愿填报智能体
 
 <p align="center">
@@ -83,6 +85,8 @@ Codex 用户可以使用：
 其他 Agent 工具可以先读取 [Skill 入口](lever-gaokao/SKILL.md)，再按需要读取 `references/`。不要一次性把所有文档塞进去。
 
 ### 3. 有表格时跑机械校验
+
+这些命令需要 Python 3。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B lever-gaokao/scripts/ledger_tool.py selftest
